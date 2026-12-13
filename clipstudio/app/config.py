@@ -35,6 +35,13 @@ def _bool(name: str, default: bool) -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+def _choice(name: str, default: str, allowed: tuple[str, ...]) -> str:
+    raw = os.getenv(name, "").strip() or default
+    if raw not in allowed:
+        raise ConfigError(f"{name} must be one of {', '.join(allowed)}")
+    return raw
+
+
 @dataclass(frozen=True)
 class Settings:
     password: str
@@ -52,6 +59,9 @@ class Settings:
     render_threads: int
     max_queued_renders: int
     sweep_interval_seconds: int
+    whisper_model: str
+    models_dir: Path
+    max_url_mb: int
 
     @property
     def sessions_dir(self) -> Path:
@@ -97,4 +107,8 @@ def load_settings() -> Settings:
         render_threads=_int("CLIPSTUDIO_RENDER_THREADS", 2, 1, 16),
         max_queued_renders=_int("CLIPSTUDIO_MAX_QUEUED_RENDERS", 3, 1, 20),
         sweep_interval_seconds=_int("CLIPSTUDIO_SWEEP_INTERVAL_SECONDS", 30, 1, 3600),
+        whisper_model=_choice("CLIPSTUDIO_WHISPER_MODEL", "base",
+                              ("tiny", "tiny.en", "base", "base.en", "small", "small.en", "medium", "medium.en")),
+        models_dir=Path(os.getenv("CLIPSTUDIO_MODELS_DIR", "/data/models")).resolve(),
+        max_url_mb=_int("CLIPSTUDIO_MAX_URL_MB", 2048, 1, 20480),
     )

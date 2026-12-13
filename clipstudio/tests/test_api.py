@@ -3,7 +3,7 @@ import time
 import pytest
 
 from app.config import ConfigError, load_settings
-from tests.conftest import PASSWORD
+from tests.conftest import PASSWORD, upload, wait_job
 
 
 def test_config_refuses_weak_secrets(monkeypatch):
@@ -53,17 +53,6 @@ def test_session_ids_are_validated(authed):
     assert authed.get("/api/deliveries/" + "a" * 5).status_code == 404
 
 
-def upload(client, sid, data: bytes, name="clip.mp4", parts=3):
-    r = client.post(f"/api/sessions/{sid}/upload", json={"filename": name, "size": len(data)})
-    if r.status_code != 200:
-        return r
-    step = -(-len(data) // parts)
-    for off in range(0, len(data), step):
-        r = client.put(f"/api/sessions/{sid}/upload?offset={off}", content=data[off:off + step])
-        assert r.status_code == 200, r.text
-    return client.post(f"/api/sessions/{sid}/upload/complete")
-
-
 def test_upload_rejects_non_video(authed):
     sid = authed.post("/api/sessions").json()["id"]
     assert upload(authed, sid, b"not a video" * 100).status_code == 422
@@ -100,11 +89,12 @@ def test_end_to_end_upload_trim_caption_render_download(authed, sample_video, se
     r = upload(authed, sid, sample_video.read_bytes())
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["version"] == 1 and body["source"]["width"] == 640
+    assert body["version"] == 1 and body["source"]["width"] == 640 and body["plan_id"] == "p1"
+    P = f"/api/sessions/{sid}/plans/p1"
 
     assert authed.get(f"/api/sessions/{sid}/source").status_code == 200
 
-    r = authed.post(f"/api/sessions/{sid}/plan/ops", json={"base_version": 1, "ops": [
+    r = authed.post(f"{P}/ops", json={"base_version": 1, "ops": [
         {"op": "set_clip_range", "clip_id": "clip_1", "source_in": 0.5, "source_out": 2.5},
         {"op": "add_caption", "start": 0, "end": 1, "text": "First line"},
         {"op": "add_caption", "start": 1, "end": 2, "text": "Second line"},
@@ -114,24 +104,19 @@ def test_end_to_end_upload_trim_caption_render_download(authed, sample_video, se
     assert r.json()["version"] == 2 and r.json()["can_undo"]
 
     # Stale base version and forbidden ops are refused.
-    assert authed.post(f"/api/sessions/{sid}/plan/ops",
+    assert authed.post(f"{P}/ops",
                        json={"base_version": 1, "ops": [{"op": "set_output", "ratio": "16:9"}]}).status_code == 409
-    assert authed.post(f"/api/sessions/{sid}/plan/ops",
+    assert authed.post(f"{P}/ops",
                        json={"base_version": 2, "ops": [{"op": "exec", "cmd": "id"}]}).status_code == 422
 
     # Undo then redo.
-    assert authed.post(f"/api/sessions/{sid}/plan/undo").json()["version"] == 1
-    assert authed.post(f"/api/sessions/{sid}/plan/redo").json()["version"] == 2
+    assert authed.post(f"{P}/undo").json()["version"] == 1
+    assert authed.post(f"{P}/redo").json()["version"] == 2
 
-    job = authed.post(f"/api/sessions/{sid}/render", json={"version": 2}).json()
-    for _ in range(300):
-        job = authed.get(f"/api/jobs/{job['id']}").json()
-        if job["state"] in ("ready", "failed", "cancelled"):
-            break
-        time.sleep(0.1)
+    job = wait_job(authed, authed.post(f"{P}/render", json={"version": 2}).json())
     assert job["state"] == "ready", job
-    token = job["delivery"]["token"]
-    assert job["delivery"]["state"] == "first_download_pending"
+    token = job["result"]["delivery"]["token"]
+    assert job["result"]["delivery"]["state"] == "first_download_pending"
 
     # Session end must not delete the export.
     assert authed.delete(f"/api/sessions/{sid}").json() == {"deleted": True}

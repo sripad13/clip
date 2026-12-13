@@ -58,12 +58,44 @@ class SourceInfo(Strict):
     has_audio: bool
 
 
+Ratio = Literal["source", "9:16", "1:1", "16:9", "4:5", "4:3", "1.91:1", "1.43:1"]
+
+
+class Watermark(Strict):
+    text: str = Field(max_length=60)
+    position: Literal["top_left", "top_right", "bottom_left", "bottom_right"] = "bottom_right"
+    opacity: float = Field(default=0.6, ge=0.1, le=1, allow_inf_nan=False)
+
+    _text = field_validator("text")(_clean_text)
+
+
 class OutputProfile(Strict):
-    ratio: Literal["source", "9:16", "1:1", "16:9", "4:5"] = "9:16"
+    ratio: Ratio = "9:16"
     # Short side in pixels (1080 → 1080x1920 for 9:16, 1920x1080 for 16:9).
     resolution: Literal[480, 720, 1080] = 1080
     fit: Literal["crop", "pad"] = "crop"  # never stretch
     fps: Literal[24, 25, 30] = 30
+    watermark: Optional[Watermark] = None
+
+
+LOOK_PRESETS: dict[str, dict[str, float]] = {
+    "none":   {"exposure": 0, "contrast": 1, "saturation": 1, "temperature": 0, "sharpen": 0},
+    "warm":   {"exposure": 0.05, "contrast": 1.05, "saturation": 1.1, "temperature": 0.35, "sharpen": 0},
+    "cool":   {"exposure": 0, "contrast": 1.05, "saturation": 1.0, "temperature": -0.35, "sharpen": 0},
+    "punchy": {"exposure": 0.05, "contrast": 1.18, "saturation": 1.25, "temperature": 0, "sharpen": 0.3},
+    "muted":  {"exposure": 0, "contrast": 0.95, "saturation": 0.75, "temperature": 0.1, "sharpen": 0},
+    "mono":   {"exposure": 0, "contrast": 1.12, "saturation": 0, "temperature": 0, "sharpen": 0.2},
+}
+
+
+class Look(Strict):
+    """Colour settings rendered with FFmpeg eq / colortemperature / unsharp."""
+    preset: Literal["none", "warm", "cool", "punchy", "muted", "mono", "custom"] = "none"
+    exposure: float = Field(default=0, ge=-1, le=1, allow_inf_nan=False)
+    contrast: float = Field(default=1, ge=0.5, le=2, allow_inf_nan=False)
+    saturation: float = Field(default=1, ge=0, le=2, allow_inf_nan=False)
+    temperature: float = Field(default=0, ge=-1, le=1, allow_inf_nan=False)  # + warmer, - cooler
+    sharpen: float = Field(default=0, ge=0, le=1, allow_inf_nan=False)
 
 
 class VideoClip(Strict):
@@ -144,6 +176,7 @@ class AudioTrack(Strict):
     mute: bool = False
     fade_in: float = Field(default=0.0, ge=0, le=10, allow_inf_nan=False)
     fade_out: float = Field(default=0.0, ge=0, le=10, allow_inf_nan=False)
+    normalize: bool = False  # EBU R128 loudness to -16 LUFS
 
 
 class CameraKeyframe(Strict):
@@ -173,6 +206,7 @@ class EditPlan(Strict):
     schema_version: Literal[1] = SCHEMA_VERSION
     source: SourceInfo
     output: OutputProfile = OutputProfile()
+    look: Look = Look()
     tracks: Tracks
 
     @model_validator(mode="after")
@@ -242,6 +276,31 @@ class RemoveClip(OpBase):
     clip_id: str
 
 
+class ClipRange(Strict):
+    source_in: Seconds
+    source_out: Seconds
+
+
+class SetClips(OpBase):
+    """Replace a video track's clip list (used by cut suggestions)."""
+    op: Literal["set_clips"]
+    track_id: str = "v1"
+    clips: list[ClipRange] = Field(min_length=1, max_length=MAX_CLIPS)
+
+
+class CaptionItem(Strict):
+    start: Seconds
+    end: Seconds
+    text: str = Field(max_length=200)
+
+
+class ReplaceCaptions(OpBase):
+    """Replace every caption on a track (used by auto-captions)."""
+    op: Literal["replace_captions"]
+    track_id: str = "c1"
+    items: list[CaptionItem] = Field(max_length=MAX_CAPTIONS)
+
+
 class AddCaption(OpBase):
     op: Literal["add_caption"]
     track_id: str = "c1"
@@ -295,6 +354,23 @@ class SetAudio(OpBase):
     mute: Optional[bool] = None
     fade_in: Optional[float] = Field(default=None, ge=0, le=10, allow_inf_nan=False)
     fade_out: Optional[float] = Field(default=None, ge=0, le=10, allow_inf_nan=False)
+    normalize: Optional[bool] = None
+
+
+class SetLook(OpBase):
+    """A preset fills every value it defines; explicit values then override it."""
+    op: Literal["set_look"]
+    preset: Optional[Literal["none", "warm", "cool", "punchy", "muted", "mono", "custom"]] = None
+    exposure: Optional[float] = Field(default=None, ge=-1, le=1, allow_inf_nan=False)
+    contrast: Optional[float] = Field(default=None, ge=0.5, le=2, allow_inf_nan=False)
+    saturation: Optional[float] = Field(default=None, ge=0, le=2, allow_inf_nan=False)
+    temperature: Optional[float] = Field(default=None, ge=-1, le=1, allow_inf_nan=False)
+    sharpen: Optional[float] = Field(default=None, ge=0, le=1, allow_inf_nan=False)
+
+
+class SetWatermark(OpBase):
+    op: Literal["set_watermark"]
+    watermark: Optional[Watermark] = None  # null removes it
 
 
 class SetCamera(OpBase):
@@ -305,7 +381,7 @@ class SetCamera(OpBase):
 
 class SetOutput(OpBase):
     op: Literal["set_output"]
-    ratio: Optional[Literal["source", "9:16", "1:1", "16:9", "4:5"]] = None
+    ratio: Optional[Ratio] = None
     resolution: Optional[Literal[480, 720, 1080]] = None
     fit: Optional[Literal["crop", "pad"]] = None
     fps: Optional[Literal[24, 25, 30]] = None
@@ -313,17 +389,18 @@ class SetOutput(OpBase):
 
 Operation = Annotated[
     Union[
-        SetClipRange, AddClip, RemoveClip,
-        AddCaption, UpdateCaption, RemoveCaption, SetCaptionStyle,
-        AddTitle, RemoveMotion, SetAudio, SetCamera, SetOutput,
+        SetClipRange, AddClip, RemoveClip, SetClips,
+        AddCaption, UpdateCaption, RemoveCaption, SetCaptionStyle, ReplaceCaptions,
+        AddTitle, RemoveMotion, SetAudio, SetCamera, SetOutput, SetLook, SetWatermark,
     ],
     Field(discriminator="op"),
 ]
 OPERATIONS_ADAPTER = TypeAdapter(list[Operation])
 ALLOWED_OPS = sorted(
     m.model_fields["op"].annotation.__args__[0]  # type: ignore[union-attr]
-    for m in (SetClipRange, AddClip, RemoveClip, AddCaption, UpdateCaption, RemoveCaption,
-              SetCaptionStyle, AddTitle, RemoveMotion, SetAudio, SetCamera, SetOutput)
+    for m in (SetClipRange, AddClip, RemoveClip, SetClips, AddCaption, UpdateCaption, RemoveCaption,
+              SetCaptionStyle, ReplaceCaptions, AddTitle, RemoveMotion, SetAudio, SetCamera, SetOutput,
+              SetLook, SetWatermark)
 )
 
 
@@ -362,18 +439,21 @@ def apply_ops(plan: EditPlan, ops: list[Any]) -> EditPlan:
     t = doc["tracks"]
     for op in ops:
         kind = op.op
-        if kind in ("set_clip_range", "add_clip", "remove_clip"):
+        if kind in ("set_clip_range", "add_clip", "remove_clip", "set_clips"):
             track = _find(t["video"], "id", op.track_id, "video track")
             if kind == "set_clip_range":
                 clip = _find(track["clips"], "id", op.clip_id, "clip")
                 clip.update(source_in=op.source_in, source_out=op.source_out)
+            elif kind == "set_clips":
+                track["clips"] = [{"id": f"clip_{n}", "source_in": c.source_in, "source_out": c.source_out,
+                                   "enabled": True} for n, c in enumerate(op.clips, 1)]
             elif kind == "add_clip":
                 track["clips"].append({"id": _next_id("clip", track["clips"]), "source_in": op.source_in,
                                        "source_out": op.source_out, "enabled": True})
             else:
                 clip = _find(track["clips"], "id", op.clip_id, "clip")
                 track["clips"].remove(clip)
-        elif kind in ("add_caption", "update_caption", "remove_caption", "set_caption_style"):
+        elif kind in ("add_caption", "update_caption", "remove_caption", "set_caption_style", "replace_captions"):
             track = _find(t["captions"], "id", op.track_id, "caption track")
             if kind == "add_caption":
                 track["items"].append({"id": _next_id("cap", track["items"]), "start": op.start,
@@ -386,6 +466,9 @@ def apply_ops(plan: EditPlan, ops: list[Any]) -> EditPlan:
                     if value is not None:
                         cap[field] = value
                 track["items"].sort(key=lambda c: (c["start"], c["id"]))
+            elif kind == "replace_captions":
+                track["items"] = [{"id": f"cap_{n}", "start": c.start, "end": c.end, "text": c.text}
+                                  for n, c in enumerate(sorted(op.items, key=lambda c: c.start), 1)]
             elif kind == "remove_caption":
                 track["items"].remove(_find(track["items"], "id", op.caption_id, "caption"))
             else:
@@ -403,13 +486,28 @@ def apply_ops(plan: EditPlan, ops: list[Any]) -> EditPlan:
                 track["items"].remove(_find(track["items"], "id", op.item_id, "motion item"))
         elif kind == "set_audio":
             track = _find(t["audio"], "id", op.track_id, "audio track")
-            for field in ("gain_db", "mute", "fade_in", "fade_out"):
+            for field in ("gain_db", "mute", "fade_in", "fade_out", "normalize"):
                 value = getattr(op, field)
                 if value is not None:
                     track[field] = value
         elif kind == "set_camera":
             track = _find(t["camera"], "id", op.track_id, "camera track")
             track["keyframes"] = sorted((k.model_dump() for k in op.keyframes), key=lambda k: k["time"])
+        elif kind == "set_look":
+            look = doc["look"]
+            if op.preset is not None:
+                look["preset"] = op.preset
+                look.update(LOOK_PRESETS.get(op.preset, {}))
+            explicit = False
+            for field in ("exposure", "contrast", "saturation", "temperature", "sharpen"):
+                value = getattr(op, field)
+                if value is not None:
+                    look[field] = value
+                    explicit = True
+            if explicit and op.preset is None:
+                look["preset"] = "custom"
+        elif kind == "set_watermark":
+            doc["output"]["watermark"] = op.watermark.model_dump() if op.watermark else None
         elif kind == "set_output":
             for field in ("ratio", "resolution", "fit", "fps"):
                 value = getattr(op, field)

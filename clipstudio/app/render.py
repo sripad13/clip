@@ -19,7 +19,8 @@ from .editplan import EditPlan
 ASS_NAME = "overlay.ass"
 FONT_NAME = "DejaVu Sans"
 
-RATIOS = {"9:16": (9, 16), "1:1": (1, 1), "16:9": (16, 9), "4:5": (4, 5)}
+RATIOS = {"9:16": (9, 16), "1:1": (1, 1), "16:9": (16, 9), "4:5": (4, 5), "4:3": (4, 3),
+          "1.91:1": (1.91, 1), "1.43:1": (1.43, 1)}
 
 
 def even(x: float) -> int:
@@ -124,6 +125,17 @@ def build_ass(plan: EditPlan, width: int, height: int) -> str | None:
                 f"Dialogue: 2,{_ass_time(start)},{_ass_time(end)},Title,,0,0,0,,{{\\an{align}}}{_ass_text(item.text)}"
             )
 
+    wm = plan.output.watermark
+    if wm is not None:
+        align = {"top_left": 7, "top_right": 9, "bottom_left": 1, "bottom_right": 3}[wm.position]
+        alpha = f"{round((1 - wm.opacity) * 255):02X}"
+        styles.append(
+            f"Style: Mark,{FONT_NAME},{round(base * 0.035)},&H{alpha}FFFFFF,&H000000FF,&H{alpha}000000,&HFF000000,"
+            f"-1,0,0,0,100,100,0,0,1,{max(1, round(2 * base / 1080))},0,{align},"
+            f"{round(width * 0.04)},{round(width * 0.04)},{round(height * 0.04)},1"
+        )
+        events.append(f"Dialogue: 3,{_ass_time(0)},{_ass_time(duration + 1)},Mark,,0,0,0,,{_ass_text(wm.text)}")
+
     if not events:
         return None
     return "\n".join([
@@ -145,6 +157,20 @@ def build_ass(plan: EditPlan, width: int, height: int) -> str | None:
         *events,
         "",
     ])
+
+
+def look_filters(plan: EditPlan) -> str:
+    """eq / colortemperature / unsharp from the plan's look; empty when neutral."""
+    lk = plan.look
+    parts: list[str] = []
+    if lk.exposure or lk.contrast != 1 or lk.saturation != 1:
+        parts.append(f"eq=brightness={lk.exposure * 0.25:.3f}:contrast={lk.contrast:.3f}:saturation={lk.saturation:.3f}")
+    if lk.temperature:
+        # Lower Kelvin renders warmer; 6500 K is neutral.
+        parts.append(f"colortemperature=temperature={round(6500 - lk.temperature * 3000)}")
+    if lk.sharpen > 0:
+        parts.append(f"unsharp=5:5:{lk.sharpen * 1.5:.2f}:5:5:0")
+    return ",".join(parts)
 
 
 @dataclass(frozen=True)
@@ -191,7 +217,11 @@ def build_render(plan: EditPlan, source: Path, output_name: str = "out.mp4", thr
     else:
         frame = (f"scale={width}:{height}:force_original_aspect_ratio=decrease:flags=bicubic,"
                  f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black")
-    vchain = f"[vc]{frame},setsar=1,fps={plan.output.fps},format=yuv420p"
+    vchain = f"[vc]{frame},setsar=1,fps={plan.output.fps}"
+    look_chain = look_filters(plan)
+    if look_chain:
+        vchain += "," + look_chain
+    vchain += ",format=yuv420p"
 
     ass_text = build_ass(plan, width, height)
     if ass_text is not None:
@@ -202,6 +232,8 @@ def build_render(plan: EditPlan, source: Path, output_name: str = "out.mp4", thr
         achain = "[ac]aresample=48000"
         if audio and audio.gain_db:
             achain += f",volume={audio.gain_db:.2f}dB"
+        if audio and audio.normalize:
+            achain += ",loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000"
         if audio and audio.fade_in > 0:
             achain += f",afade=t=in:st=0:d={min(audio.fade_in, duration):.3f}"
         if audio and audio.fade_out > 0:

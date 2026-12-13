@@ -171,16 +171,20 @@ class DeliveryStore:
             raise NotFound("delivery not found")
         return p
 
-    def add(self, file: Path, download_name: str, session_id: Optional[str] = None) -> dict[str, Any]:
+    def add(self, file: Path, download_name: str, session_id: Optional[str] = None,
+            media_type: str = "video/mp4") -> dict[str, Any]:
         with self._lock:
             token = secrets.token_urlsafe(24)
             p = self.root / token
             p.mkdir(mode=0o700)
-            dest = p / "export.mp4"
+            ext = file.suffix.lower() if re.fullmatch(r"\.[a-z0-9]{2,4}", file.suffix.lower()) else ".bin"
+            dest = p / f"export{ext}"
             shutil.move(str(file), dest)
             now = self.clock()
             meta = {
                 "token": token,
+                "file": dest.name,
+                "media_type": media_type,
                 "filename": re.sub(r"[^A-Za-z0-9._-]", "_", download_name)[:80] or "clip.mp4",
                 "size": dest.stat().st_size,
                 "ready_at": now,
@@ -202,6 +206,7 @@ class DeliveryStore:
         if self.clock() >= expires:
             state = "expired"
         return {**{k: meta[k] for k in ("token", "filename", "size", "ready_at", "first_download_at")},
+                "media_type": meta.get("media_type", "video/mp4"),
                 "state": state, "expires_at": expires, "server_time": self.clock()}
 
     def get(self, token: str) -> dict[str, Any]:
@@ -221,7 +226,10 @@ class DeliveryStore:
                 meta["first_download_at"] = self.clock()
                 _write_json(p / "meta.json", meta)
                 info = self.describe(meta)
-            return p / "export.mp4", info
+            name = _read_json(p / "meta.json").get("file", "export.mp4")
+            if not re.fullmatch(r"export\.[a-z0-9]{2,4}", name):
+                raise NotFound("delivery not found")
+            return p / name, info
 
     def delete(self, token: str) -> None:
         with self._lock:
