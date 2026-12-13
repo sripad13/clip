@@ -31,11 +31,14 @@ if [ ! -f "$ENV" ]; then
 fi
 
 if ! grep -q '^TUNNEL_TOKEN=.\+' "$ENV"; then
-  echo "Paste the Cloudflare Tunnel token (from Zero Trust > Networks > Tunnels)."
-  echo "The text will not be shown as you paste. Press Enter when done."
+  echo "Paste the Cloudflare Tunnel token, or the whole 'docker run ... --token ...' command"
+  echo "from Cloudflare (Networking > Tunnels). Nothing is shown as you paste. Press Enter when done."
   read -r -s TOKEN
   echo
+  TOKEN="${TOKEN##*--token }"          # keep only what follows --token, if a command was pasted
+  TOKEN="$(printf '%s' "$TOKEN" | tr -d '[:space:]')"
   if [ -z "$TOKEN" ]; then echo "No token entered."; exit 1; fi
+  case "$TOKEN" in ey*) ;; *) echo "That does not look like a tunnel token (it should start with 'ey')."; exit 1;; esac
   sed -i '' -e '/^TUNNEL_TOKEN=/d' "$ENV"
   printf 'TUNNEL_TOKEN=%s\n' "$TOKEN" >> "$ENV"
 fi
