@@ -101,33 +101,60 @@ $("fileInput").addEventListener("change", async () => {
   } catch (err) { setError("homeError", err.message); }
   $("fileInput").value = "";
 });
-function uploadFile(file) {
+// Chunked, resumable upload: each request stays far below proxy body limits,
+// and a dropped connection resumes from the server's received offset.
+async function uploadFile(file) {
+  state.uploadAborted = false;
+  const base = `/api/sessions/${state.sid}/upload`;
+  const start = await api("POST", base, { filename: file.name, size: file.size });
+  let offset = start.received;
+  const chunk = start.chunk_size;
+  $("uploadBar").style.width = "0";
+  $("uploadProgress").classList.remove("hidden");
+  const progress = (loaded) => {
+    $("uploadBar").style.width = `${(100 * loaded / file.size).toFixed(1)}%`;
+    $("uploadText").textContent = `Uploading ${(loaded / 1048576).toFixed(1)} of ${(file.size / 1048576).toFixed(1)} MB` +
+      (start.received ? " (resumed)" : "");
+  };
+  try {
+    let failures = 0;
+    while (offset < file.size) {
+      if (state.uploadAborted) throw new Error("Upload cancelled");
+      try {
+        offset = await sendChunk(`${base}?offset=${offset}`, file.slice(offset, offset + chunk), offset, progress);
+        failures = 0;
+      } catch (err) {
+        if (state.uploadAborted || ++failures > 5) throw err;
+        $("uploadText").textContent = "Connection dropped, retrying…";
+        await new Promise((r) => setTimeout(r, 1000 * failures));
+        offset = (await api("GET", base)).received; // resume where the server is
+      }
+    }
+    $("uploadText").textContent = "Checking the video…";
+    return await api("POST", `${base}/complete`);
+  } finally {
+    $("uploadProgress").classList.add("hidden");
+  }
+}
+function sendChunk(url, blob, offset, progress) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     state.xhr = xhr;
-    xhr.open("PUT", `/api/sessions/${state.sid}/source`);
+    xhr.open("PUT", url);
     xhr.setRequestHeader("x-clipstudio", "1");
-    xhr.setRequestHeader("x-filename", file.name.slice(-80));
-    xhr.upload.onprogress = (e) => {
-      if (!e.lengthComputable) return;
-      $("uploadBar").style.width = `${(100 * e.loaded / e.total).toFixed(1)}%`;
-      $("uploadText").textContent = `Uploading ${(e.loaded / 1048576).toFixed(1)} of ${(e.total / 1048576).toFixed(1)} MB`;
-    };
-    xhr.upload.onload = () => { $("uploadText").textContent = "Checking the video…"; };
+    xhr.upload.onprogress = (e) => progress(offset + e.loaded);
     xhr.onload = () => {
-      $("uploadProgress").classList.add("hidden");
       let data = {}; try { data = JSON.parse(xhr.responseText); } catch (_) { /* empty */ }
-      if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+      if (xhr.status === 200) resolve(data.received);
+      else if (xhr.status === 409 && typeof data.received === "number") resolve(data.received);
       else reject(new Error(data.detail || `Upload failed (${xhr.status})`));
     };
-    xhr.onerror = () => { $("uploadProgress").classList.add("hidden"); reject(new Error("Upload failed: network error")); };
-    xhr.onabort = () => { $("uploadProgress").classList.add("hidden"); reject(new Error("Upload cancelled")); };
-    $("uploadBar").style.width = "0";
-    $("uploadProgress").classList.remove("hidden");
-    xhr.send(file);
+    xhr.onerror = () => reject(new Error("Upload failed: network error"));
+    xhr.onabort = () => reject(new Error("Upload cancelled"));
+    xhr.send(blob);
   });
 }
-$("uploadCancel").addEventListener("click", () => state.xhr && state.xhr.abort());
+$("uploadCancel").addEventListener("click", () => { state.uploadAborted = true; if (state.xhr) state.xhr.abort(); });
 
 // ------------------------------------------------------------------ editor
 async function openEditor() {

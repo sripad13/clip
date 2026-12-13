@@ -34,6 +34,8 @@ log = logging.getLogger("clipstudio")
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 ALLOWED_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
 CSRF_HEADER = "x-clipstudio"
+UPLOAD_CHUNK = 16 * 1024 * 1024      # what the client is told to send
+UPLOAD_CHUNK_MAX = 64 * 1024 * 1024  # hard cap per request, below proxy limits
 
 
 class LoginBody(BaseModel):
@@ -44,6 +46,11 @@ class OpsBody(BaseModel):
     base_version: int
     ops: list[dict[str, Any]]
     label: str = Field(default="", max_length=200)
+
+
+class UploadStartBody(BaseModel):
+    filename: str = Field(min_length=1, max_length=255)
+    size: int = Field(gt=0)
 
 
 class RenderBody(BaseModel):
@@ -60,6 +67,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                           deliver=lambda f, n, s: deliveries.add(f, n, s))
     limiter = auth.LoginLimiter()
     history_lock = threading.Lock()
+    upload_lock = asyncio.Lock()
 
     def sweep_once() -> None:
         sessions.sweep(busy=renders.session_busy)
@@ -217,47 +225,95 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         renders.cancel_session(session_id)
         return {"deleted": sessions.end(session_id)}
 
-    @app.put("/api/sessions/{session_id}/source", dependencies=[Depends(require_auth)])
-    async def upload_source(session_id: str, request: Request) -> dict[str, Any]:
+    # Uploads go in chunks (default 16 MB, hard cap 64 MB) so they pass proxies
+    # with body limits (Cloudflare free: 100 MB) and resume after a dropped
+    # connection: the client asks for the received offset and continues.
+    def upload_state(session_id: str) -> dict[str, Any]:
+        up = sessions.meta(session_id).get("upload")
+        if not up:
+            raise HTTPException(status_code=409, detail="start the upload first")
+        return up
+
+    @app.post("/api/sessions/{session_id}/upload", dependencies=[Depends(require_auth)])
+    def upload_start(session_id: str, body: UploadStartBody) -> dict[str, Any]:
         sp = session_path(session_id)
         if (sp / "history.json").is_file():
             raise HTTPException(status_code=409, detail="this session already has a video; end it to start over")
-        ext = Path(request.headers.get("x-filename", "video.mp4")).suffix.lower()
+        ext = Path(body.filename).suffix.lower()
         if ext not in ALLOWED_EXT:
             raise HTTPException(status_code=415, detail=f"unsupported file type; use {', '.join(sorted(ALLOWED_EXT))}")
-        limit = settings.max_upload_mb * 1024 * 1024
-        declared = request.headers.get("content-length")
-        if declared and declared.isdigit() and int(declared) > limit:
+        if body.size > settings.max_upload_mb * 1024 * 1024:
             raise HTTPException(status_code=413, detail=f"file is larger than {settings.max_upload_mb} MB")
-        if free_disk_mb(settings.data_dir) - (int(declared or 0) >> 20) < settings.min_free_disk_mb:
-            raise HTTPException(status_code=507, detail="server disk is nearly full")
-
-        dest = sp / f"source{ext}"
         partial = sp / "upload.part"
-        size = 0
+        current = sessions.meta(session_id).get("upload")
+        # Same file again (name + size): resume. Anything else: start over.
+        if current and current["size"] == body.size and current["name"] == body.filename[-80:] and partial.is_file():
+            current["received"] = partial.stat().st_size
+            sessions.update(session_id, upload=current)
+            return {**current, "chunk_size": UPLOAD_CHUNK}
+        if free_disk_mb(settings.data_dir) - (body.size >> 20) < settings.min_free_disk_mb:
+            raise HTTPException(status_code=507, detail="server disk is nearly full")
+        partial.write_bytes(b"")
+        up = {"name": body.filename[-80:], "ext": ext, "size": body.size, "received": 0}
+        sessions.update(session_id, upload=up)
+        sessions.heartbeat(session_id)
+        return {**up, "chunk_size": UPLOAD_CHUNK}
+
+    @app.get("/api/sessions/{session_id}/upload", dependencies=[Depends(require_auth)])
+    def upload_status(session_id: str) -> dict[str, Any]:
+        sp = session_path(session_id)
+        up = upload_state(session_id)
+        partial = sp / "upload.part"
+        up["received"] = partial.stat().st_size if partial.is_file() else 0
+        return {**up, "chunk_size": UPLOAD_CHUNK}
+
+    @app.put("/api/sessions/{session_id}/upload", dependencies=[Depends(require_auth)])
+    async def upload_chunk(session_id: str, request: Request, offset: int) -> dict[str, Any]:
+        sp = session_path(session_id)
+        up = upload_state(session_id)
+        partial = sp / "upload.part"
+        async with upload_lock:
+            have = partial.stat().st_size if partial.is_file() else 0
+            if offset != have:
+                return JSONResponse({"detail": "offset mismatch", "received": have}, status_code=409)
+            written = 0
+            with open(partial, "ab") as fh:
+                try:
+                    async for piece in request.stream():
+                        written += len(piece)
+                        if written > UPLOAD_CHUNK_MAX or have + written > up["size"]:
+                            raise HTTPException(status_code=413, detail="chunk too large")
+                        fh.write(piece)
+                except HTTPException:
+                    fh.truncate(have)
+                    raise
+        sessions.heartbeat(session_id)
+        return {"received": have + written, "size": up["size"]}
+
+    @app.post("/api/sessions/{session_id}/upload/complete", dependencies=[Depends(require_auth)])
+    async def upload_complete(session_id: str) -> dict[str, Any]:
+        sp = session_path(session_id)
+        up = upload_state(session_id)
+        partial = sp / "upload.part"
+        received = partial.stat().st_size if partial.is_file() else 0
+        if received != up["size"] or received == 0:
+            raise HTTPException(status_code=409, detail=f"upload incomplete ({received} of {up['size']} bytes)")
+        dest = sp / f"source{up['ext']}"
+        os.replace(partial, dest)
         try:
-            with open(partial, "wb") as fh:
-                async for chunk in request.stream():
-                    size += len(chunk)
-                    if size > limit:
-                        raise HTTPException(status_code=413, detail=f"file is larger than {settings.max_upload_mb} MB")
-                    fh.write(chunk)
-            if size == 0:
-                raise HTTPException(status_code=400, detail="empty upload")
-            os.replace(partial, dest)
             info = await asyncio.to_thread(probe, dest, settings.max_source_seconds)
         except MediaError as exc:
             dest.unlink(missing_ok=True)
+            sessions.update(session_id, upload=None)
             raise HTTPException(status_code=422, detail=str(exc))
-        finally:
-            partial.unlink(missing_ok=True)
 
         source = SourceInfo(asset_id=session_id, duration=info["duration"], width=info["width"],
                             height=info["height"], has_audio=info["has_audio"])
         history = PlanHistory.start(initial_plan(source))
         with history_lock:
             save_history(sp, history)
-        sessions.update(session_id, source_file=dest.name, source_size=size, source_codec=info["video_codec"])
+        sessions.update(session_id, upload=None, source_file=dest.name, source_size=received,
+                        source_codec=info["video_codec"])
         sessions.heartbeat(session_id)
         return {"source": source.model_dump(), **plan_payload(history)}
 

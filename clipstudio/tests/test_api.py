@@ -53,17 +53,51 @@ def test_session_ids_are_validated(authed):
     assert authed.get("/api/deliveries/" + "a" * 5).status_code == 404
 
 
+def upload(client, sid, data: bytes, name="clip.mp4", parts=3):
+    r = client.post(f"/api/sessions/{sid}/upload", json={"filename": name, "size": len(data)})
+    if r.status_code != 200:
+        return r
+    step = -(-len(data) // parts)
+    for off in range(0, len(data), step):
+        r = client.put(f"/api/sessions/{sid}/upload?offset={off}", content=data[off:off + step])
+        assert r.status_code == 200, r.text
+    return client.post(f"/api/sessions/{sid}/upload/complete")
+
+
 def test_upload_rejects_non_video(authed):
     sid = authed.post("/api/sessions").json()["id"]
-    r = authed.put(f"/api/sessions/{sid}/source", content=b"not a video" * 100, headers={"x-filename": "a.mp4"})
-    assert r.status_code == 422
-    r = authed.put(f"/api/sessions/{sid}/source", content=b"x", headers={"x-filename": "a.exe"})
-    assert r.status_code == 415
+    assert upload(authed, sid, b"not a video" * 100).status_code == 422
+    assert upload(authed, sid, b"x", name="a.exe").status_code == 415
+    too_big = authed.post(f"/api/sessions/{sid}/upload", json={"filename": "a.mp4", "size": 51 * 1024 * 1024})
+    assert too_big.status_code == 413
+
+
+def test_chunked_upload_resumes(authed, sample_video):
+    data = sample_video.read_bytes()
+    sid = authed.post("/api/sessions").json()["id"]
+    start = authed.post(f"/api/sessions/{sid}/upload", json={"filename": "clip.mp4", "size": len(data)}).json()
+    assert start["received"] == 0 and start["chunk_size"] <= 64 * 1024 * 1024
+    half = len(data) // 2
+    assert authed.put(f"/api/sessions/{sid}/upload?offset=0", content=data[:half]).json()["received"] == half
+    # A retried or out-of-order chunk is refused with the real offset.
+    r = authed.put(f"/api/sessions/{sid}/upload?offset=0", content=data[:half])
+    assert r.status_code == 409 and r.json()["received"] == half
+    # Not done yet.
+    assert authed.post(f"/api/sessions/{sid}/upload/complete").status_code == 409
+    # Page reload: starting again with the same file resumes at the offset.
+    again = authed.post(f"/api/sessions/{sid}/upload", json={"filename": "clip.mp4", "size": len(data)}).json()
+    assert again["received"] == half
+    # Bytes past the declared size are refused and discarded.
+    assert authed.put(f"/api/sessions/{sid}/upload?offset={half}", content=data[half:] + b"extra").status_code == 413
+    assert authed.get(f"/api/sessions/{sid}/upload").json()["received"] == half
+    authed.put(f"/api/sessions/{sid}/upload?offset={half}", content=data[half:])
+    done = authed.post(f"/api/sessions/{sid}/upload/complete")
+    assert done.status_code == 200 and done.json()["version"] == 1
 
 
 def test_end_to_end_upload_trim_caption_render_download(authed, sample_video, settings):
     sid = authed.post("/api/sessions").json()["id"]
-    r = authed.put(f"/api/sessions/{sid}/source", content=sample_video.read_bytes(), headers={"x-filename": "clip.mp4"})
+    r = upload(authed, sid, sample_video.read_bytes())
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["version"] == 1 and body["source"]["width"] == 640

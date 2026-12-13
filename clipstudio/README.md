@@ -12,7 +12,8 @@ See [NOTICE.md](NOTICE.md) and the root `LICENSE`.
 
 - Single-owner sign-in from environment secrets; no registration route.
   Failed logins are rate limited. Cookies are HttpOnly and SameSite=Strict.
-- Upload (streamed to disk with a size cap) and ffprobe validation: a video
+- Chunked, resumable upload (16 MB requests, safe behind proxies with body
+  limits such as Cloudflare's 100 MB) and ffprobe validation: a video
   stream must be present and the source must be within the duration limit.
 - Edit plan with video, caption, motion (title), audio and camera tracks.
   It changes only through whitelisted operations, with undo/redo over
