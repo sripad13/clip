@@ -1,0 +1,24 @@
+# Caddy gets and renews the TLS certificate for CLIPSTUDIO_DOMAIN automatically.
+# The domain comes from clipstudio/.env so no hostname is committed here.
+{
+	email {$ACME_EMAIL}
+}
+
+{$CLIPSTUDIO_DOMAIN} {
+	encode gzip
+	request_body {
+		max_size 2100MB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	reverse_proxy clipstudio:8080 {
+		# Long uploads and downloads: no proxy timeout on the body.
+		flush_interval -1
+	}
+	log {
+		output stdout
+		format console
+	}
+}

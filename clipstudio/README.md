@@ -49,9 +49,8 @@ docker compose -f clipstudio/docker-compose.yml up -d --build
 curl -fsS http://127.0.0.1:8080/readyz
 ```
 
-The port is bound to 127.0.0.1 only. Put Caddy or nginx with TLS in front of
-it, and set `FORWARDED_ALLOW_IPS` to the proxy's address so the login rate
-limit sees real client addresses. Never set it to `*`.
+The Compose file includes Caddy, which serves `CLIPSTUDIO_DOMAIN` over HTTPS
+with an automatic certificate. Step-by-step VM setup: [DEPLOY.md](DEPLOY.md).
 
 ## Edit-plan operations
 
