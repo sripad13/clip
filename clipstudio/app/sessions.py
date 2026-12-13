@@ -202,7 +202,7 @@ class DeliveryStore:
         if self.clock() >= expires:
             state = "expired"
         return {**{k: meta[k] for k in ("token", "filename", "size", "ready_at", "first_download_at")},
-                "state": state, "expires_at": expires}
+                "state": state, "expires_at": expires, "server_time": self.clock()}
 
     def get(self, token: str) -> dict[str, Any]:
         info = self.describe(_read_json(self._dir(token) / "meta.json"))

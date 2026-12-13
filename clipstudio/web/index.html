@@ -1,1 +1,211 @@
-<!doctype html><title>ClipStudio</title>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#f6f5f2">
+  <title>ClipStudio</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <span class="wordmark">ClipStudio</span>
+    <span class="topbar-actions">
+      <button type="button" class="link" id="aboutBtn">About</button>
+      <button type="button" class="link hidden" id="logoutBtn">Sign out</button>
+    </span>
+  </header>
+
+  <main>
+    <!-- Sign in -->
+    <section id="loginView" class="view hidden" aria-labelledby="loginTitle">
+      <form id="loginForm" class="card narrow">
+        <h1 id="loginTitle">Sign in</h1>
+        <p class="muted">Private instance. There is no sign-up.</p>
+        <label for="password">Password</label>
+        <input id="password" type="password" autocomplete="current-password" required>
+        <button type="submit" class="primary">Sign in</button>
+        <p class="error" id="loginError" role="alert"></p>
+      </form>
+    </section>
+
+    <!-- Start -->
+    <section id="homeView" class="view hidden" aria-labelledby="homeTitle">
+      <div class="card narrow">
+        <h1 id="homeTitle">New clip</h1>
+        <p class="muted">Upload a video, pick the part you want, add captions and export an MP4.
+          Nothing is kept: the session and its files are deleted when you end it, or
+          <span id="graceText">5 minutes</span> after you leave.</p>
+        <label class="upload" for="fileInput">
+          <span class="upload-title">Choose a video</span>
+          <span class="muted small" id="limitsText">MP4, MOV, M4V, WebM or MKV</span>
+          <input id="fileInput" type="file" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,.mp4,.mov,.m4v,.webm,.mkv">
+        </label>
+        <div id="uploadProgress" class="hidden">
+          <div class="bar"><div class="bar-fill" id="uploadBar"></div></div>
+          <p class="small muted" id="uploadText">Uploading…</p>
+          <button type="button" id="uploadCancel">Cancel upload</button>
+        </div>
+        <p class="error" id="homeError" role="alert"></p>
+      </div>
+    </section>
+
+    <!-- Editor -->
+    <section id="editorView" class="view hidden" aria-label="Editor">
+      <div class="editor-head">
+        <div>
+          <span class="badge" id="versionBadge">v1</span>
+          <span class="small muted" id="versionLabel"></span>
+        </div>
+        <div class="row">
+          <button type="button" id="undoBtn" aria-label="Undo">Undo</button>
+          <button type="button" id="redoBtn" aria-label="Redo">Redo</button>
+          <button type="button" class="danger-outline" id="endBtn">End session</button>
+        </div>
+      </div>
+
+      <div class="editor-grid">
+        <div class="stage-col">
+          <div class="stage" id="stage">
+            <div class="frame" id="frame">
+              <video id="video" playsinline preload="metadata"></video>
+              <div class="overlay title-overlay" id="titleOverlay"></div>
+              <div class="overlay caption-overlay" id="captionOverlay"></div>
+            </div>
+          </div>
+          <div class="transport">
+            <button type="button" id="playBtn" class="primary-outline">Play</button>
+            <input type="range" id="scrub" min="0" max="1000" value="0" aria-label="Position in edit">
+            <span class="mono small" id="timeText">0:00.0 / 0:00.0</span>
+          </div>
+          <div class="timeline" id="timeline" aria-label="Timeline"></div>
+        </div>
+
+        <div class="tools-col">
+          <nav class="tabs" role="tablist" aria-label="Edit tools">
+            <button type="button" role="tab" data-tab="cut" aria-selected="true">Cut</button>
+            <button type="button" role="tab" data-tab="captions">Captions</button>
+            <button type="button" role="tab" data-tab="motion">Title</button>
+            <button type="button" role="tab" data-tab="sound">Sound</button>
+            <button type="button" role="tab" data-tab="camera">Frame</button>
+          </nav>
+
+          <div class="panel" data-panel="cut" role="tabpanel">
+            <p class="small muted">Source <span class="mono" id="sourceInfo"></span></p>
+            <div class="two">
+              <div>
+                <label for="inInput">Start (s)</label>
+                <input id="inInput" type="number" step="0.1" min="0" inputmode="decimal">
+                <button type="button" id="setInBtn">Start at playhead</button>
+              </div>
+              <div>
+                <label for="outInput">End (s)</label>
+                <input id="outInput" type="number" step="0.1" min="0" inputmode="decimal">
+                <button type="button" id="setOutBtn">End at playhead</button>
+              </div>
+            </div>
+            <p class="small muted">The playhead here is source time while you scrub the source below.</p>
+            <input type="range" id="sourceScrub" min="0" max="1000" value="0" aria-label="Scrub source">
+            <button type="button" class="primary" id="applyTrimBtn">Apply trim</button>
+          </div>
+
+          <div class="panel hidden" data-panel="captions" role="tabpanel">
+            <div class="two">
+              <div><label for="capPreset">Style</label>
+                <select id="capPreset"><option value="clean">Clean</option><option value="bold">Bold</option><option value="boxed">Boxed</option></select></div>
+              <div><label for="capPosition">Position</label>
+                <select id="capPosition"><option value="bottom">Bottom</option><option value="middle">Middle</option><option value="top">Top</option></select></div>
+            </div>
+            <label for="capSize">Size</label>
+            <select id="capSize"><option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option></select>
+            <hr>
+            <label for="capText">New caption at playhead</label>
+            <textarea id="capText" rows="2" maxlength="200" placeholder="Caption text"></textarea>
+            <div class="two">
+              <div><label for="capDur">Duration (s)</label><input id="capDur" type="number" step="0.1" min="0.2" value="2" inputmode="decimal"></div>
+              <div class="end"><button type="button" class="primary" id="addCapBtn">Add caption</button></div>
+            </div>
+            <ul class="items" id="capList"></ul>
+          </div>
+
+          <div class="panel hidden" data-panel="motion" role="tabpanel">
+            <label for="titleText">Title text</label>
+            <input id="titleText" maxlength="120" placeholder="Hook or title">
+            <div class="two">
+              <div><label for="titleDur">Duration (s)</label><input id="titleDur" type="number" step="0.1" min="0.2" value="3" inputmode="decimal"></div>
+              <div><label for="titlePos">Position</label>
+                <select id="titlePos"><option value="top">Top</option><option value="center">Center</option><option value="bottom">Bottom</option></select></div>
+            </div>
+            <button type="button" class="primary" id="addTitleBtn">Add title at playhead</button>
+            <ul class="items" id="titleList"></ul>
+          </div>
+
+          <div class="panel hidden" data-panel="sound" role="tabpanel">
+            <label for="gain">Volume <span class="mono" id="gainText">0 dB</span></label>
+            <input id="gain" type="range" min="-30" max="12" step="1" value="0">
+            <label class="check"><input type="checkbox" id="mute"> Mute audio</label>
+            <div class="two">
+              <div><label for="fadeIn">Fade in (s)</label><input id="fadeIn" type="number" min="0" max="10" step="0.1" value="0" inputmode="decimal"></div>
+              <div><label for="fadeOut">Fade out (s)</label><input id="fadeOut" type="number" min="0" max="10" step="0.1" value="0" inputmode="decimal"></div>
+            </div>
+            <button type="button" class="primary" id="applySoundBtn">Apply sound</button>
+          </div>
+
+          <div class="panel hidden" data-panel="camera" role="tabpanel">
+            <div class="two">
+              <div><label for="ratio">Ratio</label>
+                <select id="ratio"><option value="9:16">9:16</option><option value="1:1">1:1</option><option value="4:5">4:5</option><option value="16:9">16:9</option><option value="source">Source</option></select></div>
+              <div><label for="resolution">Resolution</label>
+                <select id="resolution"><option value="1080">1080p</option><option value="720">720p</option><option value="480">480p</option></select></div>
+            </div>
+            <label for="fit">Fit</label>
+            <select id="fit"><option value="crop">Crop to fill</option><option value="pad">Letterbox (fit whole frame)</option></select>
+            <label for="centerX">Horizontal framing <span class="mono" id="centerXText">50%</span></label>
+            <input id="centerX" type="range" min="0" max="100" value="50">
+            <label for="zoom">Zoom <span class="mono" id="zoomText">1.0×</span></label>
+            <input id="zoom" type="range" min="100" max="300" value="100">
+            <button type="button" class="primary" id="applyFrameBtn">Apply framing</button>
+          </div>
+          <p class="error" id="editorError" role="alert"></p>
+        </div>
+      </div>
+
+      <!-- Render / delivery -->
+      <div class="card render-card hidden" id="renderCard">
+        <h2>Export</h2>
+        <div id="renderProgress">
+          <div class="bar"><div class="bar-fill" id="renderBar"></div></div>
+          <p class="small muted" id="renderText">Queued</p>
+          <button type="button" id="renderCancel">Cancel render</button>
+        </div>
+        <div id="deliveryBox" class="hidden">
+          <video id="resultVideo" controls playsinline preload="metadata"></video>
+          <div class="row wrap">
+            <a class="button primary" id="downloadBtn" href="#" download>Download MP4</a>
+            <span class="small muted" id="deliveryText"></span>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="actionbar hidden" id="actionBar">
+    <span class="small muted" id="durationText"></span>
+    <button type="button" class="primary" id="renderBtn">Render MP4</button>
+  </div>
+
+  <dialog id="aboutDialog" aria-labelledby="aboutTitle">
+    <h2 id="aboutTitle">About ClipStudio</h2>
+    <p>ClipStudio is a private, modified version of SupoClip for personal use.</p>
+    <p>Based on SupoClip.
+      <a href="https://github.com/FujiwaraChoki/supoclip" target="_blank" rel="noopener noreferrer">Original repository</a> ·
+      <a href="https://www.supoclip.com/" target="_blank" rel="noopener noreferrer">Official website</a></p>
+    <p class="small muted">Used under the SupoClip Noncommercial Source License. Not official or endorsed by SupoClip.
+      Rendering uses FFmpeg. Media is temporary and is deleted after your session and export windows end.</p>
+    <form method="dialog"><button class="primary">Close</button></form>
+  </dialog>
+</body>
+</html>
