@@ -1,0 +1,77 @@
+# ClipStudio on a Mac (Apple silicon) behind Cloudflare Tunnel.
+#
+#   ./clipstudio/deploy/mac-setup.sh      # first time: creates .env, asks for the tunnel token
+#   docker compose -f clipstudio/docker-compose.mac.yml up -d --build
+#
+# No ports are opened on the Mac or the router: cloudflared makes an
+# outbound connection to Cloudflare, which serves the domain over HTTPS.
+# The site is only up while the Mac is awake and Docker Desktop is running.
+name: clipstudio
+
+services:
+  clipstudio:
+    build:
+      context: ..
+      dockerfile: clipstudio/Dockerfile
+    image: clipstudio:local
+    env_file: .env
+    environment:
+      # Only trust forwarded client addresses from the cloudflared container.
+      FORWARDED_ALLOW_IPS: "172.30.0.10"
+    ports:
+      - "127.0.0.1:${CLIPSTUDIO_PORT:-8080}:8080"   # local check: http://127.0.0.1:8080/readyz
+    networks:
+      edge:
+        ipv4_address: 172.30.0.20
+    volumes:
+      - clipstudio_tmp:/data/tmp
+      - clipstudio_settings:/data/settings
+      - clipstudio_models:/data/models
+    tmpfs:
+      - /tmp:size=256m
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # Leaves room for macOS on an 8 GB machine.
+    cpus: "3.0"
+    mem_limit: 3g
+    memswap_limit: 3g
+    pids_limit: 256
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=4).status == 200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  cloudflared:
+    image: cloudflare/cloudflared:2026.12.0
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?set TUNNEL_TOKEN in clipstudio/.env}
+    networks:
+      edge:
+        ipv4_address: 172.30.0.10
+    depends_on:
+      clipstudio:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 128m
+    restart: unless-stopped
+
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+
+volumes:
+  clipstudio_tmp:
+  clipstudio_settings:
+  clipstudio_models:
