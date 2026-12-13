@@ -1,0 +1,6 @@
+# Pure-Python runtime deps (pydantic-core ships manylinux aarch64 wheels).
+# Versions are the ones the test suite ran against.
+fastapi==0.168.0
+starlette==1.7.0
+pydantic==2.13.5
+uvicorn==0.54.0

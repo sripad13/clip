@@ -1,3 +1,6 @@
+> **This fork is a modified version of SupoClip.** It adds ClipStudio, a private, mobile-first clip editor for ARM64, in [`clipstudio/`](clipstudio/README.md). Not official or endorsed by SupoClip.
+> Based on SupoClip. [Original repository](https://github.com/FujiwaraChoki/supoclip) · [Official website](https://www.supoclip.com/)
+
 <p align="center">
   <a href="https://www.supoclip.com">
     <img src="assets/banner.jpg" alt="SupoClip dashboard with video input, caption controls, and recent clips" width="100%" />

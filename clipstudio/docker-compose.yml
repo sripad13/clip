@@ -1,0 +1,50 @@
+# ClipStudio, sized for a 2 OCPU / 12 GB ARM64 VM.
+#
+#   cp clipstudio/.env.example clipstudio/.env   # then fill in the two secrets
+#   docker compose -f clipstudio/docker-compose.yml up -d --build
+#
+# The app listens on 127.0.0.1 only. Put a TLS reverse proxy (Caddy or
+# nginx) in front of it; do not publish the port on 0.0.0.0.
+name: clipstudio
+
+services:
+  clipstudio:
+    build:
+      context: ..
+      dockerfile: clipstudio/Dockerfile
+    image: clipstudio:local
+    env_file: .env
+    ports:
+      - "127.0.0.1:${CLIPSTUDIO_PORT:-8080}:8080"
+    volumes:
+      - clipstudio_tmp:/data/tmp          # sessions, renders, exports: swept automatically
+      - clipstudio_settings:/data/settings  # preferences only, never media
+    tmpfs:
+      - /tmp:size=256m
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # One render at a time; ffmpeg gets 2 threads. Leaves headroom on the VM.
+    cpus: "2.0"
+    mem_limit: 4g
+    memswap_limit: 4g
+    pids_limit: 256
+    restart: unless-stopped
+    stop_grace_period: 20s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=4).status == 200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  clipstudio_tmp:
+  clipstudio_settings:

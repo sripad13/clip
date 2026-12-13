@@ -1,0 +1,9 @@
+# BuildKit uses this instead of the root .dockerignore for clipstudio/Dockerfile.
+*
+!LICENSE
+!clipstudio/app
+!clipstudio/web
+!clipstudio/requirements.txt
+!clipstudio/NOTICE.md
+**/__pycache__
+**/*.pyc
