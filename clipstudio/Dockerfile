@@ -26,11 +26,14 @@ COPY clipstudio/web ./web
 COPY LICENSE ./LICENSE
 COPY clipstudio/NOTICE.md ./NOTICE.md
 
-RUN mkdir -p /data/tmp /data/settings && chown -R clipstudio:clipstudio /data
+RUN mkdir -p /data/tmp /data/settings /data/models && chown -R clipstudio:clipstudio /data
 USER clipstudio
 
 ENV CLIPSTUDIO_DATA_DIR=/data/tmp \
-    CLIPSTUDIO_SETTINGS_DIR=/data/settings
+    CLIPSTUDIO_SETTINGS_DIR=/data/settings \
+    CLIPSTUDIO_MODELS_DIR=/data/models \
+    HF_HOME=/data/models/hf \
+    HF_HUB_DISABLE_TELEMETRY=1
 
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \

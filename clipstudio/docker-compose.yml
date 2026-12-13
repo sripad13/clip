@@ -27,6 +27,7 @@ services:
     volumes:
       - clipstudio_tmp:/data/tmp          # sessions, renders, exports: swept automatically
       - clipstudio_settings:/data/settings  # preferences only, never media
+      - clipstudio_models:/data/models      # Whisper model cache (no user data)
     tmpfs:
       - /tmp:size=256m
     read_only: true
@@ -87,6 +88,7 @@ networks:
         - subnet: 172.30.0.0/24
 
 volumes:
+  clipstudio_models:
   clipstudio_tmp:
   clipstudio_settings:
   caddy_data:

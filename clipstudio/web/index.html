@@ -14,6 +14,7 @@
   <header class="topbar">
     <span class="wordmark">ClipStudio</span>
     <span class="topbar-actions">
+      <button type="button" class="link hidden" id="settingsBtn">Settings</button>
       <button type="button" class="link" id="aboutBtn">About</button>
       <button type="button" class="link hidden" id="logoutBtn">Sign out</button>
     </span>
@@ -32,38 +33,149 @@
       </form>
     </section>
 
-    <!-- Start -->
+    <!-- Import -->
     <section id="homeView" class="view hidden" aria-labelledby="homeTitle">
       <div class="card narrow">
         <h1 id="homeTitle">New clip</h1>
-        <p class="muted">Upload a video, pick the part you want, add captions and export an MP4.
-          Nothing is kept: the session and its files are deleted when you end it, or
+        <p class="muted small">Nothing is kept: the session and its files are deleted when you end it, or
           <span id="graceText">5 minutes</span> after you leave.</p>
-        <label class="upload" for="fileInput">
-          <span class="upload-title">Choose a video</span>
-          <span class="muted small" id="limitsText">MP4, MOV, M4V, WebM or MKV</span>
-          <input id="fileInput" type="file" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,.mp4,.mov,.m4v,.webm,.mkv">
-        </label>
+        <nav class="tabs" role="tablist" aria-label="Source">
+          <button type="button" role="tab" data-src="upload" aria-selected="true">Upload</button>
+          <button type="button" role="tab" data-src="link" aria-selected="false">Link</button>
+        </nav>
+        <div data-srcpanel="upload">
+          <label class="upload" for="fileInput">
+            <span class="upload-title">Choose a video</span>
+            <span class="muted small" id="limitsText">MP4, MOV, M4V, WebM or MKV</span>
+            <input id="fileInput" type="file" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,.mp4,.mov,.m4v,.webm,.mkv">
+          </label>
+        </div>
+        <div data-srcpanel="link" class="hidden">
+          <label for="urlInput">Direct link to a video file</label>
+          <input id="urlInput" type="url" inputmode="url" placeholder="https://example.com/talk.mp4" autocomplete="off">
+          <p class="small muted">Only direct .mp4/.mov/.webm links you may download. Video platform pages are not supported.
+            Private and internal addresses are blocked.</p>
+          <button type="button" class="primary" id="importBtn">Import</button>
+        </div>
         <div id="uploadProgress" class="hidden">
           <div class="bar"><div class="bar-fill" id="uploadBar"></div></div>
           <p class="small muted" id="uploadText">Uploading…</p>
-          <button type="button" id="uploadCancel">Cancel upload</button>
+          <button type="button" id="uploadCancel">Cancel</button>
         </div>
         <p class="error" id="homeError" role="alert"></p>
       </div>
     </section>
 
+    <!-- Source: choose what to do -->
+    <section id="sourceView" class="view hidden" aria-labelledby="sourceTitle">
+      <div class="head-row">
+        <h1 id="sourceTitle">Your video</h1>
+        <button type="button" class="danger-outline end-btn">End session</button>
+      </div>
+      <p class="small muted mono" id="sourceSummary"></p>
+      <div class="grid-2">
+        <div class="card">
+          <h2>Find clips</h2>
+          <p class="small muted">Reads the transcript and suggests clips with reasons and scores. Scores rank the
+            suggestions; they don't predict views. Nothing is rendered until you approve.</p>
+          <div class="two">
+            <div><label for="dCount">How many</label>
+              <select id="dCount"><option>3</option><option>5</option><option selected>6</option><option>8</option><option>10</option></select></div>
+            <div><label for="dLen">Length</label>
+              <select id="dLen"><option value="15-30">15–30 s</option><option value="20-60" selected>20–60 s</option><option value="30-90">30–90 s</option><option value="60-180">1–3 min</option></select></div>
+          </div>
+          <label>Mode</label>
+          <div class="chips" id="modeChips" role="radiogroup" aria-label="Discovery mode">
+            <button type="button" role="radio" data-mode="best" aria-checked="true">Best overall</button>
+            <button type="button" role="radio" data-mode="opinions" aria-checked="false">Strong opinions</button>
+            <button type="button" role="radio" data-mode="funny" aria-checked="false">Funny</button>
+            <button type="button" role="radio" data-mode="controversial" aria-checked="false">Controversial</button>
+            <button type="button" role="radio" data-mode="informative" aria-checked="false">Informative</button>
+            <button type="button" role="radio" data-mode="emotional" aria-checked="false">Emotional</button>
+            <button type="button" role="radio" data-mode="custom" aria-checked="false">Custom</button>
+          </div>
+          <label for="dBrief">Brief <span class="muted">(optional; topics or words to look for)</span></label>
+          <textarea id="dBrief" rows="2" maxlength="300" placeholder="e.g. pricing, onboarding mistakes"></textarea>
+          <details class="sub">
+            <summary>Subtitles <span class="muted small" id="subsState">(optional)</span></summary>
+            <p class="small muted">Have an SRT or VTT file? It is used instead of transcribing, which is much faster.
+              Subtitles inside the video are used automatically. Otherwise local Whisper transcribes on the server.</p>
+            <input id="subsInput" type="file" accept=".srt,.vtt,text/vtt,application/x-subrip">
+          </details>
+          <button type="button" class="primary" id="analyzeBtn">Find clips</button>
+          <button type="button" id="reviewBtn" class="hidden">Back to suggestions</button>
+        </div>
+        <div class="card">
+          <h2>Or edit directly</h2>
+          <p class="small muted">Open the full video in the editor and pick the part yourself.</p>
+          <div class="items" id="planList"></div>
+          <details class="sub">
+            <summary>Tools</summary>
+            <p class="small muted">Quick FFmpeg jobs on the original video. Results expire like exports.</p>
+            <div class="two">
+              <div><label for="tTarget">Target size (MB)</label><input id="tTarget" type="number" min="1" step="1" value="25" inputmode="decimal"></div>
+              <div class="end"><button type="button" data-tool="compress_target">Compress</button></div>
+            </div>
+            <div class="row wrap tool-row">
+              <button type="button" data-tool="extract_audio">Audio (M4A)</button>
+              <button type="button" data-tool="extract_audio_mp3">Audio (MP3)</button>
+              <button type="button" data-tool="convert">Convert to MP4</button>
+              <button type="button" data-tool="mute">Remove audio</button>
+            </div>
+            <div class="two">
+              <div><label for="tFrame">Frame at (s)</label><input id="tFrame" type="number" min="0" step="0.1" value="0" inputmode="decimal"></div>
+              <div class="end"><button type="button" data-tool="frame">Save frame</button></div>
+            </div>
+          </details>
+        </div>
+      </div>
+      <p class="error" id="sourceError" role="alert"></p>
+    </section>
+
+    <!-- Processing -->
+    <section id="jobView" class="view hidden" aria-labelledby="jobTitle">
+      <div class="card narrow">
+        <h1 id="jobTitle">Working…</h1>
+        <ol class="stepper" id="stepper"></ol>
+        <div class="bar"><div class="bar-fill" id="jobBar"></div></div>
+        <p class="small muted" id="jobText"></p>
+        <p class="small muted">This runs on the server. You can close this page; come back within
+          <span class="grace">5 minutes</span> of it finishing, or the session is ended.</p>
+        <div class="row">
+          <button type="button" id="jobCancel">Cancel</button>
+        </div>
+        <p class="error" id="jobError" role="alert"></p>
+      </div>
+    </section>
+
+    <!-- Candidate review -->
+    <section id="reviewView" class="view hidden" aria-labelledby="reviewTitle">
+      <div class="head-row">
+        <h1 id="reviewTitle">Suggested clips</h1>
+        <button type="button" id="reviewBack">Back</button>
+      </div>
+      <p class="small muted" id="reviewMeta"></p>
+      <div class="chips" id="reviewFilter" role="radiogroup" aria-label="Filter">
+        <button type="button" role="radio" data-filter="all" aria-checked="true">All</button>
+        <button type="button" role="radio" data-filter="selected" aria-checked="false">Selected</button>
+        <button type="button" role="radio" data-filter="strongest" aria-checked="false">Strongest</button>
+      </div>
+      <video id="reviewVideo" playsinline preload="metadata" class="review-video"></video>
+      <div id="cards" class="cards"></div>
+      <p class="error" id="reviewError" role="alert"></p>
+    </section>
+
     <!-- Editor -->
     <section id="editorView" class="view hidden" aria-label="Editor">
       <div class="editor-head">
-        <div>
+        <div class="row">
+          <button type="button" id="toSource" aria-label="Back to video">Back</button>
+          <select id="planPicker" aria-label="Clip"></select>
           <span class="badge" id="versionBadge">v1</span>
-          <span class="small muted" id="versionLabel"></span>
         </div>
         <div class="row">
-          <button type="button" id="undoBtn" aria-label="Undo">Undo</button>
-          <button type="button" id="redoBtn" aria-label="Redo">Redo</button>
-          <button type="button" class="danger-outline" id="endBtn">End session</button>
+          <button type="button" id="undoBtn">Undo</button>
+          <button type="button" id="redoBtn">Redo</button>
         </div>
       </div>
 
@@ -74,6 +186,7 @@
               <video id="video" playsinline preload="metadata"></video>
               <div class="overlay title-overlay" id="titleOverlay"></div>
               <div class="overlay caption-overlay" id="captionOverlay"></div>
+              <div class="overlay mark-overlay" id="markOverlay"></div>
             </div>
           </div>
           <div class="transport">
@@ -87,10 +200,11 @@
         <div class="tools-col">
           <nav class="tabs" role="tablist" aria-label="Edit tools">
             <button type="button" role="tab" data-tab="cut" aria-selected="true">Cut</button>
-            <button type="button" role="tab" data-tab="captions">Captions</button>
-            <button type="button" role="tab" data-tab="motion">Title</button>
-            <button type="button" role="tab" data-tab="sound">Sound</button>
-            <button type="button" role="tab" data-tab="camera">Frame</button>
+            <button type="button" role="tab" data-tab="captions" aria-selected="false">Captions</button>
+            <button type="button" role="tab" data-tab="motion" aria-selected="false">Title</button>
+            <button type="button" role="tab" data-tab="look" aria-selected="false">Look</button>
+            <button type="button" role="tab" data-tab="sound" aria-selected="false">Sound</button>
+            <button type="button" role="tab" data-tab="camera" aria-selected="false">Frame</button>
           </nav>
 
           <div class="panel" data-panel="cut" role="tabpanel">
@@ -107,12 +221,24 @@
                 <button type="button" id="setOutBtn">End at playhead</button>
               </div>
             </div>
-            <p class="small muted">The playhead here is source time while you scrub the source below.</p>
             <input type="range" id="sourceScrub" min="0" max="1000" value="0" aria-label="Scrub source">
             <button type="button" class="primary" id="applyTrimBtn">Apply trim</button>
+            <p class="small muted" id="segmentsNote"></p>
+            <hr>
+            <h3>Tighten</h3>
+            <p class="small muted">Finds long pauses and filler words (“um”, “uh”) from the transcript. Review, then apply as one undoable change.</p>
+            <button type="button" id="cutSuggestBtn">Find pauses and fillers</button>
+            <ul class="items" id="cutList"></ul>
+            <button type="button" class="primary hidden" id="cutApplyBtn">Apply cuts</button>
           </div>
 
           <div class="panel hidden" data-panel="captions" role="tabpanel">
+            <div class="row wrap">
+              <button type="button" id="autoCapBtn">Captions from transcript</button>
+              <a class="button" id="srtLink" href="#">SRT</a>
+              <a class="button" id="vttLink" href="#">VTT</a>
+              <a class="button" id="txtLink" href="#">Text</a>
+            </div>
             <div class="two">
               <div><label for="capPreset">Style</label>
                 <select id="capPreset"><option value="clean">Clean</option><option value="bold">Bold</option><option value="boxed">Boxed</option></select></div>
@@ -143,9 +269,34 @@
             <ul class="items" id="titleList"></ul>
           </div>
 
+          <div class="panel hidden" data-panel="look" role="tabpanel">
+            <label>Preset</label>
+            <div class="chips" id="lookChips" role="radiogroup" aria-label="Look preset">
+              <button type="button" role="radio" data-look="none" aria-checked="false">None</button>
+              <button type="button" role="radio" data-look="warm" aria-checked="false">Warm</button>
+              <button type="button" role="radio" data-look="cool" aria-checked="false">Cool</button>
+              <button type="button" role="radio" data-look="punchy" aria-checked="false">Punchy</button>
+              <button type="button" role="radio" data-look="muted" aria-checked="false">Muted</button>
+              <button type="button" role="radio" data-look="mono" aria-checked="false">Mono</button>
+            </div>
+            <label for="lkExposure">Exposure <span class="mono" id="lkExposureT"></span></label>
+            <input id="lkExposure" type="range" min="-100" max="100" value="0">
+            <label for="lkContrast">Contrast <span class="mono" id="lkContrastT"></span></label>
+            <input id="lkContrast" type="range" min="50" max="200" value="100">
+            <label for="lkSaturation">Saturation <span class="mono" id="lkSaturationT"></span></label>
+            <input id="lkSaturation" type="range" min="0" max="200" value="100">
+            <label for="lkTemperature">Temperature <span class="mono" id="lkTemperatureT"></span></label>
+            <input id="lkTemperature" type="range" min="-100" max="100" value="0">
+            <label for="lkSharpen">Sharpen <span class="mono" id="lkSharpenT"></span></label>
+            <input id="lkSharpen" type="range" min="0" max="100" value="0">
+            <p class="small muted">The preview approximates the look; the render applies it exactly.</p>
+            <button type="button" class="primary" id="applyLookBtn">Apply look</button>
+          </div>
+
           <div class="panel hidden" data-panel="sound" role="tabpanel">
             <label for="gain">Volume <span class="mono" id="gainText">0 dB</span></label>
             <input id="gain" type="range" min="-30" max="12" step="1" value="0">
+            <label class="check"><input type="checkbox" id="normalize"> Even out loudness (−16 LUFS)</label>
             <label class="check"><input type="checkbox" id="mute"> Mute audio</label>
             <div class="two">
               <div><label for="fadeIn">Fade in (s)</label><input id="fadeIn" type="number" min="0" max="10" step="0.1" value="0" inputmode="decimal"></div>
@@ -157,7 +308,10 @@
           <div class="panel hidden" data-panel="camera" role="tabpanel">
             <div class="two">
               <div><label for="ratio">Ratio</label>
-                <select id="ratio"><option value="9:16">9:16</option><option value="1:1">1:1</option><option value="4:5">4:5</option><option value="16:9">16:9</option><option value="source">Source</option></select></div>
+                <select id="ratio">
+                  <option value="9:16">9:16 vertical</option><option value="4:5">4:5</option><option value="1:1">1:1 square</option>
+                  <option value="4:3">4:3</option><option value="16:9">16:9</option><option value="1.91:1">1.91:1</option>
+                  <option value="1.43:1">1.43:1</option><option value="source">Source</option></select></div>
               <div><label for="resolution">Resolution</label>
                 <select id="resolution"><option value="1080">1080p</option><option value="720">720p</option><option value="480">480p</option></select></div>
             </div>
@@ -167,35 +321,79 @@
             <input id="centerX" type="range" min="0" max="100" value="50">
             <label for="zoom">Zoom <span class="mono" id="zoomText">1.0×</span></label>
             <input id="zoom" type="range" min="100" max="300" value="100">
+            <hr>
+            <label for="wmText">Watermark <span class="muted">(optional)</span></label>
+            <div class="two">
+              <input id="wmText" maxlength="60" placeholder="@yourname">
+              <select id="wmPos" aria-label="Watermark position"><option value="bottom_right">Bottom right</option><option value="bottom_left">Bottom left</option><option value="top_right">Top right</option><option value="top_left">Top left</option></select>
+            </div>
             <button type="button" class="primary" id="applyFrameBtn">Apply framing</button>
           </div>
           <p class="error" id="editorError" role="alert"></p>
         </div>
       </div>
+    </section>
 
-      <!-- Render / delivery -->
-      <div class="card render-card hidden" id="renderCard">
-        <h2>Export</h2>
-        <div id="renderProgress">
-          <div class="bar"><div class="bar-fill" id="renderBar"></div></div>
-          <p class="small muted" id="renderText">Queued</p>
-          <button type="button" id="renderCancel">Cancel render</button>
-        </div>
-        <div id="deliveryBox" class="hidden">
-          <video id="resultVideo" controls playsinline preload="metadata"></video>
-          <div class="row wrap">
-            <a class="button primary" id="downloadBtn" href="#" download>Download MP4</a>
-            <span class="small muted" id="deliveryText"></span>
-          </div>
+    <!-- Exports (shared by renders and tools) -->
+    <div class="card render-card hidden" id="renderCard" aria-live="polite">
+      <div class="head-row"><h2 id="renderTitle">Export</h2><button type="button" class="link" id="renderClose">Close</button></div>
+      <div id="renderProgress">
+        <div class="bar"><div class="bar-fill" id="renderBar"></div></div>
+        <p class="small muted" id="renderText">Queued</p>
+        <button type="button" id="renderCancel">Cancel</button>
+      </div>
+      <div id="deliveryBox" class="hidden">
+        <video id="resultVideo" controls playsinline preload="metadata" class="hidden"></video>
+        <img id="resultImage" alt="Exported frame" class="hidden">
+        <audio id="resultAudio" controls preload="metadata" class="hidden"></audio>
+        <div class="row wrap">
+          <a class="button primary" id="downloadBtn" href="#" download>Download</a>
+          <span class="small muted" id="deliveryText"></span>
         </div>
       </div>
-    </section>
+    </div>
   </main>
 
   <div class="actionbar hidden" id="actionBar">
     <span class="small muted" id="durationText"></span>
     <button type="button" class="primary" id="renderBtn">Render MP4</button>
   </div>
+  <div class="actionbar hidden" id="reviewBar">
+    <span class="small" id="selectedCount">0 selected</span>
+    <button type="button" class="primary" id="approveBtn" disabled>Edit selected</button>
+  </div>
+
+  <dialog id="settingsDialog" aria-labelledby="settingsTitle">
+    <form method="dialog" id="settingsForm">
+      <h2 id="settingsTitle">Settings</h2>
+      <p class="small muted">Only these preferences are stored. Videos, transcripts and edits are always temporary.</p>
+      <div class="two">
+        <div><label for="sRatio">Default ratio</label>
+          <select id="sRatio"><option value="9:16">9:16</option><option value="4:5">4:5</option><option value="1:1">1:1</option><option value="4:3">4:3</option><option value="16:9">16:9</option><option value="1.91:1">1.91:1</option><option value="1.43:1">1.43:1</option><option value="source">Source</option></select></div>
+        <div><label for="sRes">Default resolution</label>
+          <select id="sRes"><option value="1080">1080p</option><option value="720">720p</option><option value="480">480p</option></select></div>
+      </div>
+      <div class="two">
+        <div><label for="sCap">Caption style</label>
+          <select id="sCap"><option value="clean">Clean</option><option value="bold">Bold</option><option value="boxed">Boxed</option></select></div>
+        <div><label for="sLang">Transcript language</label>
+          <input id="sLang" maxlength="3" placeholder="auto (e.g. en, hi)"></div>
+      </div>
+      <label for="sWm">Default watermark</label>
+      <input id="sWm" maxlength="60" placeholder="none">
+      <label class="check"><input type="checkbox" id="sHook"> Add the clip's opening line as a title</label>
+      <div class="row wrap">
+        <button type="button" id="prefsExport">Back up settings</button>
+        <label class="button" for="prefsImport">Restore…</label>
+        <input id="prefsImport" type="file" accept="application/json,.json" class="visually-hidden">
+      </div>
+      <p class="error" id="settingsError" role="alert"></p>
+      <div class="row end-row">
+        <button value="cancel">Cancel</button>
+        <button type="button" class="primary" id="settingsSave">Save</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="aboutDialog" aria-labelledby="aboutTitle">
     <h2 id="aboutTitle">About ClipStudio</h2>
@@ -204,7 +402,8 @@
       <a href="https://github.com/FujiwaraChoki/supoclip" target="_blank" rel="noopener noreferrer">Original repository</a> ·
       <a href="https://www.supoclip.com/" target="_blank" rel="noopener noreferrer">Official website</a></p>
     <p class="small muted">Used under the SupoClip Noncommercial Source License. Not official or endorsed by SupoClip.
-      Rendering uses FFmpeg. Media is temporary and is deleted after your session and export windows end.</p>
+      Rendering uses FFmpeg; transcription uses local Whisper (faster-whisper) when no subtitles are available.
+      Media is temporary and is deleted after your session and export windows end.</p>
     <form method="dialog"><button class="primary">Close</button></form>
   </dialog>
 </body>

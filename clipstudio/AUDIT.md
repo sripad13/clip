@@ -65,6 +65,10 @@ edit-plan contract, such as local transcription and candidate scoring.
   `nosniff`, `no-referrer`, and `Cache-Control: no-store` on the API.
 - Container: non-root, read-only root fs, all caps dropped,
   no-new-privileges, 2 CPU / 4 GB / 256 pids, loopback-only port.
-- Not yet: URL import (and its SSRF guard), resumable or chunked uploads,
-  signed download URLs separate from the cookie, and persisting the render
-  queue across restarts.
+- URL import resolves the host itself and connects only to a checked public
+  IP (no loopback, private, link-local, metadata, CGNAT or reserved
+  ranges). Every redirect is checked again; ports 80/443 only; size and type
+  caps.
+- Uploads are chunked and resumable with server-checked offsets.
+- Not yet: signed download URLs separate from the cookie, and persisting
+  the job queue across restarts.

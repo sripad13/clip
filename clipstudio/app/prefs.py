@@ -33,7 +33,7 @@ class Preferences(_P):
     output: OutputDefaults = OutputDefaults()
     caption_style: CaptionStyle = CaptionStyle()
     watermark: Optional[Watermark] = None
-    hook_title: bool = True
+    hook_title: bool = False  # the opening line is usually already in the captions
     discovery: DiscoveryOptions = DiscoveryOptions()
     language: Optional[str] = Field(default=None, pattern=r"^[a-z]{2,3}$")
 

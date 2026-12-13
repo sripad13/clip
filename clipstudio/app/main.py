@@ -205,6 +205,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"output": p.output.model_dump(), "caption_style": p.caption_style.model_dump(),
                 "watermark": p.watermark.model_dump() if p.watermark else None, "hook_title": p.hook_title}
 
+    def plan_meta(sp: Path, pid: str) -> dict[str, Any]:
+        for p in proj.list_plans(sp):
+            if p["id"] == pid:
+                return p
+        return {}
+
     # ------------------------------------------------------------------ health
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
@@ -511,7 +517,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/sessions/{sid}/plans/{pid}", dependencies=[Depends(require_auth)])
     def get_plan(sid: str, pid: str) -> dict[str, Any]:
-        return plan_payload(pid, history_of(session_path(sid), pid))
+        sp = session_path(sid)
+        out = plan_payload(pid, history_of(sp, pid))
+        data = proj.load_candidates(sp) or {}
+        cid = plan_meta(sp, pid).get("candidate_id")
+        out["hook"] = next((c["hook"] for c in data.get("candidates", []) if c["id"] == cid), None)
+        return out
 
     def apply_to_plan(sid: str, pid: str, base_version: int, raw_ops: list[dict[str, Any]], label: str) -> dict[str, Any]:
         sp = session_path(sid)

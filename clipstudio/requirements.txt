@@ -1,6 +1,14 @@
-# Pure-Python runtime deps (pydantic-core ships manylinux aarch64 wheels).
-# Versions are the ones the test suite ran against.
+# Versions are the ones the test suite ran against. Every package below has a
+# linux/aarch64 wheel for CPython 3.12 (checked with pip download --platform).
 fastapi==0.168.0
 starlette==1.7.0
 pydantic==2.13.5
 uvicorn==0.54.0
+# Local transcription (CPU, int8). Free; downloads a Whisper model on first use.
+faster-whisper==1.2.1
+ctranslate2==4.9.3
+av==19.1.0
+onnxruntime==1.29.0
+numpy==2.5.3
+tokenizers==0.23.3
+huggingface_hub==2.7.0

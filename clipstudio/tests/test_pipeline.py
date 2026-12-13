@@ -251,7 +251,8 @@ def test_analyze_with_uploaded_srt_then_approve_and_render(authed, speech):
     pid = made[0]["id"]
     plan = authed.get(f"/api/sessions/{sid}/plans/{pid}").json()["plan"]
     assert plan["tracks"]["captions"][0]["items"], "auto captions from the transcript"
-    assert plan["tracks"]["motion"][0]["items"][0]["text"] == first["hook"][:120]
+    assert plan["tracks"]["motion"][0]["items"] == []  # title off by default: captions already say it
+    assert authed.get(f"/api/sessions/{sid}/plans/{pid}").json()["hook"] == first["hook"]
     srt = authed.get(f"/api/sessions/{sid}/plans/{pid}/captions.srt")
     assert srt.status_code == 200 and " --> " in srt.text
     cut = authed.get(f"/api/sessions/{sid}/plans/{pid}/cut-suggestions").json()
@@ -336,6 +337,7 @@ def test_preferences_roundtrip_and_used_for_new_clips(authed, speech):
     prefs["output"]["ratio"] = "1:1"
     prefs["caption_style"]["preset"] = "boxed"
     prefs["watermark"] = {"text": "mine", "position": "bottom_left", "opacity": 0.5}
+    assert prefs["hook_title"] is False
     assert authed.put("/api/preferences", json=prefs).status_code == 200
     assert authed.put("/api/preferences", json={**prefs, "evil": 1}).status_code == 422
     sid = authed.post("/api/sessions").json()["id"]

@@ -308,7 +308,7 @@ def plan_from_candidate(info: SourceInfo, cand: dict[str, Any], transcript: Opti
         items = captions_from_transcript(transcript.words, plan.enabled_clips())
         doc["tracks"]["captions"][0]["items"] = [
             {"id": f"cap_{n}", **i.model_dump()} for n, i in enumerate(items, 1)]
-        if defaults.get("hook_title", True) and cand.get("hook"):
+        if defaults.get("hook_title", False) and cand.get("hook"):
             hook = str(cand["hook"])[:120]
             doc["tracks"]["motion"][0]["items"] = [{"id": "title_1", "type": "title", "text": hook,
                                                     "start": 0, "end": min(3.5, plan.edit_duration()),
